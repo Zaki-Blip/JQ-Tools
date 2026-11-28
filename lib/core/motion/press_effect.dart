@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 
-/// Memberikan umpan balik visual skala dan kedalaman saat ditekan.
-/// Pengganti efek hover pada layar sentuh mobile.
+/// Umpan balik tekan yang ringan. Tidak memakai bayangan atau glow.
 class PressEffect extends StatefulWidget {
   const PressEffect({
     super.key,
     required this.child,
     this.onTap,
     this.onLongPress,
-    this.scaleDown = 0.96,
+    this.scaleDown = 0.98,
   });
 
   final Widget child;
@@ -40,7 +39,6 @@ class _PressEffectState extends State<PressEffect> {
   @override
   Widget build(BuildContext context) {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-
     final scale = (_down && !disableAnimations) ? widget.scaleDown : 1.0;
 
     return GestureDetector(
@@ -52,8 +50,8 @@ class _PressEffectState extends State<PressEffect> {
       onLongPress: widget.onLongPress,
       child: AnimatedScale(
         scale: scale,
-        duration: const Duration(milliseconds: 90),
-        curve: Curves.easeOutCubic,
+        duration: const Duration(milliseconds: 80),
+        curve: Curves.easeOut,
         child: widget.child,
       ),
     );

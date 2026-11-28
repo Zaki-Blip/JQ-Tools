@@ -36,7 +36,7 @@ void main() {
       final animatedScaleDown = tester.widget<AnimatedScale>(
         find.byType(AnimatedScale),
       );
-      expect(animatedScaleDown.scale, 0.96);
+      expect(animatedScaleDown.scale, 0.98);
 
       await gesture.up();
       await tester.pump();

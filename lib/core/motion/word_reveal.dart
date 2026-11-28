@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Memunculkan kata satu per satu seiring pengguna melakukan scroll.
-/// Pengganti native yang sangat ringan untuk GSAP ScrollTrigger.
+/// Memunculkan judul per kata dengan cepat dan subtil saat digulir.
 class WordReveal extends StatefulWidget {
   const WordReveal({
     super.key,
@@ -28,8 +27,6 @@ class _WordRevealState extends State<WordReveal> {
   @override
   void initState() {
     super.initState();
-    // Hitung ulang setelah frame pertama agar kata yang langsung tampak
-    // di layar terlihat tanpa harus menunggu pengguna mulai scroll.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
@@ -39,10 +36,10 @@ class _WordRevealState extends State<WordReveal> {
     final box = _key.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.attached) return 1.0;
     final top = box.localToGlobal(Offset.zero).dy;
-    final h = MediaQuery.sizeOf(context).height;
-    if (h <= 0) return 1.0;
-    // 0 saat judul baru masuk dari bawah (85% layar), 1 saat tiba di ±45% layar
-    return ((h * 0.85 - top) / (h * 0.40)).clamp(0.0, 1.0);
+    final height = MediaQuery.sizeOf(context).height;
+    if (height <= 0) return 1.0;
+    // Cepat: selesai dalam 25% tinggi layar, bukan 40%.
+    return ((height * 0.78 - top) / (height * 0.25)).clamp(0.0, 1.0);
   }
 
   @override
@@ -58,14 +55,14 @@ class _WordRevealState extends State<WordReveal> {
       child: ListenableBuilder(
         listenable: widget.controller,
         builder: (context, _) {
-          final p = _progress();
+          final progress = _progress();
           return Wrap(
             key: _key,
             spacing: widget.spacing,
             runSpacing: widget.runSpacing,
             children: [
               for (var i = 0; i < words.length; i++)
-                _word(words[i], (p * words.length - i).clamp(0.0, 1.0)),
+                _word(words[i], (progress * words.length - i).clamp(0.0, 1.0)),
             ],
           );
         },
@@ -73,11 +70,13 @@ class _WordRevealState extends State<WordReveal> {
     );
   }
 
-  Widget _word(String w, double t) => Opacity(
-    opacity: t,
-    child: Transform.translate(
-      offset: Offset(0, (1 - t) * 16),
-      child: Text(w, style: widget.style),
-    ),
-  );
+  Widget _word(String word, double t) {
+    return Opacity(
+      opacity: t,
+      child: Transform.translate(
+        offset: Offset(0, (1 - t) * 8),
+        child: Text(word, style: widget.style),
+      ),
+    );
+  }
 }

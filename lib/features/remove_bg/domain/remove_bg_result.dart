@@ -1,27 +1,27 @@
 import 'dart:typed_data';
 
-/// Hasil dari eksekusi pipeline AI Remove Background.
+/// Hasil pipeline Remove Background yang aman dikirim antar-isolate.
 class RemoveBgResult {
   const RemoveBgResult({
     required this.originalImageBytes,
     required this.processedPngBytes,
-    required this.alphaMask,
     required this.originalRgba,
+    required this.alphaMask,
     required this.width,
     required this.height,
   });
 
-  /// Byte gambar asli (PNG/JPEG)
+  /// Byte gambar asli (JPG/PNG/WEBP) untuk ditampilkan sebagai "sebelum".
   final Uint8List originalImageBytes;
 
-  /// Byte PNG transparan hasil akhir
+  /// PNG transparan hasil komposisi AI.
   final Uint8List processedPngBytes;
 
-  /// Alpha mask murni (ukuran width * height, nilai 0..255)
-  final Uint8List alphaMask;
-
-  /// Piksel RGBA gambar asli tanpa modifikasi alpha
+  /// RGBA gambar asli yang sudah diperkecil (dipakai untuk ekspor ulang).
   final Uint8List originalRgba;
+
+  /// Mask alpha 0..255, panjang width * height.
+  final Uint8List alphaMask;
 
   final int width;
   final int height;

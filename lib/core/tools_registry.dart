@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'theme/app_colors.dart';
 
 /// Model metadata untuk setiap tool yang terdaftar di JQ' Tools.
 class ToolItem {
@@ -9,7 +8,6 @@ class ToolItem {
     required this.description,
     required this.icon,
     required this.route,
-    required this.accentColor,
     this.badge,
     this.isAvailable = true,
   });
@@ -19,27 +17,23 @@ class ToolItem {
   final String description;
   final IconData icon;
   final String route;
-  final Color accentColor;
   final String? badge;
   final bool isAvailable;
 }
 
-/// Registry terpusat seluruh tool. Menambah tool baru cukup mendaftarkan
-/// entri di daftar ini (sesuai aturan Langkah 14).
+/// Registry terpusat seluruh tool.
 abstract final class ToolsRegistry {
   static const List<ToolItem> tools = [
     ToolItem(
       id: 'remove_bg',
       name: 'AI Remove Background',
       description:
-          'Hapus latar foto otomatis & offline di perangkat. Hasil halus & rapi.',
-      icon: Icons.auto_fix_high_rounded,
+          'Hapus latar foto otomatis dan offline di perangkat. Hasil rapi.',
+      icon: Icons.auto_fix_high_outlined,
       route: '/remove-bg',
-      accentColor: AppColors.primary,
-      badge: 'OFFLINE AI',
+      badge: 'Offline AI',
       isAvailable: true,
     ),
-    // Tool masa depan (siap diperluas sesuai Langkah 14)
     ToolItem(
       id: 'compress_image',
       name: 'Kompres Gambar',
@@ -47,8 +41,7 @@ abstract final class ToolsRegistry {
           'Kecilkan ukuran file foto tanpa mengurangi kualitas visual.',
       icon: Icons.compress_rounded,
       route: '/compress',
-      accentColor: AppColors.accentCoral,
-      badge: 'SEGERA',
+      badge: 'Segera',
       isAvailable: false,
     ),
     ToolItem(
@@ -57,19 +50,16 @@ abstract final class ToolsRegistry {
       description: 'Sesuaikan dimensi foto dan rasio aspek pas foto.',
       icon: Icons.crop_rounded,
       route: '/resize',
-      accentColor: AppColors.accentMint,
-      badge: 'SEGERA',
+      badge: 'Segera',
       isAvailable: false,
     ),
     ToolItem(
       id: 'convert_format',
       name: 'Konversi Format',
-      description:
-          'Ubah format gambar antara PNG, JPG, dan WebP secara instan.',
+      description: 'Ubah format gambar antara PNG, JPG, dan WebP.',
       icon: Icons.transform_rounded,
       route: '/convert',
-      accentColor: AppColors.accentYellow,
-      badge: 'SEGERA',
+      badge: 'Segera',
       isAvailable: false,
     ),
   ];

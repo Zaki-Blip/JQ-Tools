@@ -1,36 +1,70 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-/// Kumpulan fungsi murni untuk memproses mask keluaran AI.
-/// Dirancang cepat, hemat memori, dan bebas dependensi UI (bisa dites murni).
+/// Fungsi murni untuk mengolah mask AI. Semua operasi memakai typed data.
 abstract final class MaskProcessor {
-  /// 1. Normalisasi Min-Max pada output model mentah.
-  /// Memastikan rentang nilai berada pada 0.0 s.d 1.0.
+  /// Mengubah output ONNX (list bersarang atau Float32List) menjadi flat.
+  static Float32List flattenOutput(Object? value, int expectedLength) {
+    if (value is Float32List && value.length >= expectedLength) {
+      return value.length == expectedLength
+          ? value
+          : Float32List.fromList(value.sublist(0, expectedLength));
+    }
+
+    final result = Float32List(expectedLength);
+    var count = 0;
+
+    void collect(Object? item) {
+      if (count >= expectedLength) return;
+      if (item is num) {
+        result[count++] = item.toDouble();
+        return;
+      }
+      if (item is Iterable) {
+        for (final child in item) {
+          if (count >= expectedLength) return;
+          collect(child);
+        }
+      }
+    }
+
+    collect(value);
+    if (count < expectedLength) {
+      throw FormatException(
+        'Output AI hanya berisi $count nilai, seharusnya $expectedLength.',
+      );
+    }
+    return result;
+  }
+
+  /// Normalisasi min-max dengan pengaman NaN, infinity, dan max == min.
   static Float32List normalizeMinMax(Float32List raw) {
-    if (raw.isEmpty) return raw;
-    var minVal = raw[0];
-    var maxVal = raw[0];
+    if (raw.isEmpty) return Float32List(0);
 
-    for (var i = 1; i < raw.length; i++) {
-      final v = raw[i];
-      if (v < minVal) minVal = v;
-      if (v > maxVal) maxVal = v;
+    var minValue = double.infinity;
+    var maxValue = double.negativeInfinity;
+    for (final value in raw) {
+      if (!value.isFinite) continue;
+      if (value < minValue) minValue = value;
+      if (value > maxValue) maxValue = value;
     }
 
-    final diff = maxVal - minVal;
     final out = Float32List(raw.length);
-    if (diff <= 1e-6) {
-      return out; // Semua seragam (0)
-    }
+    if (!minValue.isFinite || !maxValue.isFinite) return out;
+
+    final diff = maxValue - minValue;
+    if (diff <= 1e-6) return out;
 
     for (var i = 0; i < raw.length; i++) {
-      out[i] = ((raw[i] - minVal) / diff).clamp(0.0, 1.0);
+      final value = raw[i];
+      out[i] = value.isFinite
+          ? ((value - minValue) / diff).clamp(0.0, 1.0)
+          : 0.0;
     }
     return out;
   }
 
-  /// 2. Sigmoid / soft thresholding untuk mempertegas kontras mask
-  /// tanpa membuat tepian menjadi bergerigi.
+  /// Sigmoid lembut untuk mempertegas kontras tanpa tepi bergerigi.
   static Float32List applySoftSigmoid(
     Float32List mask, {
     double center = 0.5,
@@ -38,91 +72,96 @@ abstract final class MaskProcessor {
   }) {
     final out = Float32List(mask.length);
     for (var i = 0; i < mask.length; i++) {
-      final x = mask[i];
-      // Sigmoid: 1 / (1 + exp(-slope * (x - center)))
-      final val = 1.0 / (1.0 + exp(-slope * (x - center)));
-      out[i] = val.clamp(0.0, 1.0);
+      final value = mask[i];
+      if (!value.isFinite) {
+        out[i] = 0;
+        continue;
+      }
+      out[i] = (1.0 / (1.0 + exp(-slope * (value - center)))).clamp(0.0, 1.0);
     }
     return out;
   }
 
-  /// 3. Upscale mask dari ukuran model (320x320) ke resolusi gambar asli
-  /// menggunakan interpolasi bilinear. Menghasilkan Uint8List (0..255).
+  /// Upscale mask ke resolusi gambar asli dengan bilinear.
   static Uint8List resizeMaskBilinear(
     Float32List src,
-    int srcW,
-    int srcH,
-    int dstW,
-    int dstH,
+    int srcWidth,
+    int srcHeight,
+    int dstWidth,
+    int dstHeight,
   ) {
-    final dst = Uint8List(dstW * dstH);
-    final xRatio = (srcW - 1) / max(1, dstW - 1);
-    final yRatio = (srcH - 1) / max(1, dstH - 1);
+    if (dstWidth <= 0 || dstHeight <= 0) return Uint8List(0);
+    if (srcWidth <= 0 || srcHeight <= 0) {
+      // Ukuran nol bukan kondisi fatal; hasilnya memang kosong.
+      return Uint8List(0);
+    }
+    if (src.length < srcWidth * srcHeight) {
+      throw ArgumentError('Data mask lebih pendek dari ukurannya.');
+    }
 
-    for (var y = 0; y < dstH; y++) {
+    final dst = Uint8List(dstWidth * dstHeight);
+    final xRatio = (srcWidth - 1) / max(1, dstWidth - 1);
+    final yRatio = (srcHeight - 1) / max(1, dstHeight - 1);
+
+    for (var y = 0; y < dstHeight; y++) {
       final srcY = y * yRatio;
-      final y0 = srcY.floor();
-      final y1 = min(y0 + 1, srcH - 1);
+      final y0 = srcY.floor().clamp(0, srcHeight - 1);
+      final y1 = min(y0 + 1, srcHeight - 1);
       final yDiff = srcY - y0;
+      final rowOffset = y * dstWidth;
+      final srcRow0 = y0 * srcWidth;
+      final srcRow1 = y1 * srcWidth;
 
-      final rowOffset = y * dstW;
-      final srcRow0 = y0 * srcW;
-      final srcRow1 = y1 * srcW;
-
-      for (var x = 0; x < dstW; x++) {
+      for (var x = 0; x < dstWidth; x++) {
         final srcX = x * xRatio;
-        final x0 = srcX.floor();
-        final x1 = min(x0 + 1, srcW - 1);
+        final x0 = srcX.floor().clamp(0, srcWidth - 1);
+        final x1 = min(x0 + 1, srcWidth - 1);
         final xDiff = srcX - x0;
 
         final a = src[srcRow0 + x0];
         final b = src[srcRow0 + x1];
         final c = src[srcRow1 + x0];
         final d = src[srcRow1 + x1];
-
-        // Bilinear interpolation
-        final val =
+        final value =
             a * (1 - xDiff) * (1 - yDiff) +
             b * xDiff * (1 - yDiff) +
             c * (1 - xDiff) * yDiff +
             d * xDiff * yDiff;
 
-        dst[rowOffset + x] = (val * 255.0).clamp(0.0, 255.0).round();
+        dst[rowOffset + x] = (value * 255.0).clamp(0.0, 255.0).round();
       }
     }
     return dst;
   }
 
-  /// 4. Erosi (kikis) 1 px pada alpha mask.
-  /// Menghilangkan halo warna latar asli di sekeliling tepi objek.
+  /// Erosi alpha untuk membuang halo warna latar.
   static Uint8List erodeAlpha(
     Uint8List mask,
     int width,
     int height, {
     int radius = 1,
   }) {
+    if (width <= 0 || height <= 0) return Uint8List(0);
+    if (mask.length < width * height) {
+      throw ArgumentError('Data mask lebih pendek dari ukurannya.');
+    }
     if (radius <= 0) return Uint8List.fromList(mask);
-    final out = Uint8List(width * height);
 
+    final out = Uint8List(width * height);
     for (var y = 0; y < height; y++) {
       final yMin = max(0, y - radius);
       final yMax = min(height - 1, y + radius);
-
       for (var x = 0; x < width; x++) {
         final xMin = max(0, x - radius);
         final xMax = min(width - 1, x + radius);
-
         var minAlpha = 255;
-        for (var cy = yMin; cy <= yMax; cy++) {
+        for (var cy = yMin; cy <= yMax && minAlpha > 0; cy++) {
           final rowOffset = cy * width;
           for (var cx = xMin; cx <= xMax; cx++) {
             final alpha = mask[rowOffset + cx];
-            if (alpha < minAlpha) {
-              minAlpha = alpha;
-              if (minAlpha == 0) break;
-            }
+            if (alpha < minAlpha) minAlpha = alpha;
+            if (minAlpha == 0) break;
           }
-          if (minAlpha == 0) break;
         }
         out[y * width + x] = minAlpha;
       }
@@ -130,20 +169,23 @@ abstract final class MaskProcessor {
     return out;
   }
 
-  /// 5. Blur kecil 1-2 px pada alpha untuk menghaluskan tepi.
-  /// Dilakukan secara 2-pass (horizontal lalu vertical) agar hemat waktu O(N).
+  /// Box blur 1 px dua arah untuk menghaluskan tepi.
   static Uint8List blurAlpha(
     Uint8List mask,
     int width,
     int height, {
     int radius = 1,
   }) {
+    if (width <= 0 || height <= 0) return Uint8List(0);
+    if (mask.length < width * height) {
+      throw ArgumentError('Data mask lebih pendek dari ukurannya.');
+    }
     if (radius <= 0) return Uint8List.fromList(mask);
+
     final temp = Uint8List(width * height);
     final out = Uint8List(width * height);
     final windowSize = radius * 2 + 1;
 
-    // Pass 1: Horizontal Box Blur
     for (var y = 0; y < height; y++) {
       final rowOffset = y * width;
       var sum = 0;
@@ -160,7 +202,6 @@ abstract final class MaskProcessor {
       }
     }
 
-    // Pass 2: Vertical Box Blur
     for (var x = 0; x < width; x++) {
       var sum = 0;
       for (var i = -radius; i <= radius; i++) {
@@ -175,12 +216,11 @@ abstract final class MaskProcessor {
         out[y * width + x] = (sum / windowSize).round();
       }
     }
-
     return out;
   }
 
-  /// 6. Buang pulau-pulau noda kecil yang terpisah dari objek utama.
-  /// Menggunakan algoritma Connected Components Labeling (BFS) cepat.
+  /// Buang pulau kecil memakai BFS iteratif (bukan rekursif).
+  /// Antrean memakai Int32List agar aman untuk gambar besar.
   static Uint8List removeIslands(
     Uint8List mask,
     int width,
@@ -188,94 +228,136 @@ abstract final class MaskProcessor {
     int minIslandPixels = 100,
     int threshold = 30,
   }) {
-    final visited = Uint8List(width * height);
-    final out = Uint8List.fromList(mask);
+    if (width <= 0 || height <= 0) return Uint8List(0);
+    final total = width * height;
+    if (mask.length < total) {
+      throw ArgumentError('Data mask lebih pendek dari ukurannya.');
+    }
 
-    // BFS queue dengan buffer statis agar tidak alokasi berulang
-    final queueX = Int32List(width * height);
-    final queueY = Int32List(width * height);
+    final visited = Uint8List(total);
+    final out = Uint8List.fromList(mask);
+    final queue = Int32List(total);
+    final safeThreshold = threshold.clamp(0, 255);
+    final minSize = max(1, minIslandPixels);
 
     for (var y = 0; y < height; y++) {
       final rowOffset = y * width;
       for (var x = 0; x < width; x++) {
-        final idx = rowOffset + x;
-        if (visited[idx] != 0 || mask[idx] < threshold) continue;
+        final start = rowOffset + x;
+        if (visited[start] != 0 || mask[start] < safeThreshold) continue;
 
-        // Mulai komponen baru
         var head = 0;
         var tail = 0;
-        queueX[tail] = x;
-        queueY[tail] = y;
-        tail++;
-        visited[idx] = 1;
-
-        final componentIndices = <int>[idx];
+        queue[tail++] = start;
+        visited[start] = 1;
 
         while (head < tail) {
-          final cx = queueX[head];
-          final cy = queueY[head];
-          head++;
+          final index = queue[head++];
+          final cy = index ~/ width;
+          final cx = index - cy * width;
 
-          // Periksa 4 tetangga (kiri, kanan, atas, bawah)
-          final neighbors = [
-            (cx - 1, cy),
-            (cx + 1, cy),
-            (cx, cy - 1),
-            (cx, cy + 1),
-          ];
-
-          for (final (nx, ny) in neighbors) {
-            if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-              final nIdx = ny * width + nx;
-              if (visited[nIdx] == 0 && mask[nIdx] >= threshold) {
-                visited[nIdx] = 1;
-                queueX[tail] = nx;
-                queueY[tail] = ny;
-                tail++;
-                componentIndices.add(nIdx);
-              }
+          if (cx > 0) {
+            final next = index - 1;
+            if (visited[next] == 0 && mask[next] >= safeThreshold) {
+              visited[next] = 1;
+              queue[tail++] = next;
+            }
+          }
+          if (cx + 1 < width) {
+            final next = index + 1;
+            if (visited[next] == 0 && mask[next] >= safeThreshold) {
+              visited[next] = 1;
+              queue[tail++] = next;
+            }
+          }
+          if (cy > 0) {
+            final next = index - width;
+            if (visited[next] == 0 && mask[next] >= safeThreshold) {
+              visited[next] = 1;
+              queue[tail++] = next;
+            }
+          }
+          if (cy + 1 < height) {
+            final next = index + width;
+            if (visited[next] == 0 && mask[next] >= safeThreshold) {
+              visited[next] = 1;
+              queue[tail++] = next;
             }
           }
         }
 
-        // Jika ukuran pulau di bawah batas minimal, bersihkan noda
-        if (componentIndices.length < minIslandPixels) {
-          for (final pIdx in componentIndices) {
-            out[pIdx] = 0;
+        if (tail < minSize) {
+          for (var i = 0; i < tail; i++) {
+            out[queue[i]] = 0;
           }
         }
       }
     }
-
     return out;
   }
 
-  /// 7. Terapkan mask alpha ke gambar RGBA asli.
-  /// Input: `rgbaBytes` (panjang width * height * 4).
-  /// Output: byte RGBA baru dengan alpha digabungkan.
+  /// Terapkan mask sebagai alpha pada RGBA.
   static Uint8List composeRgbaWithMask(
     Uint8List rgbaBytes,
     Uint8List alphaMask,
     int width,
     int height,
   ) {
-    final length = width * height;
-    final out = Uint8List(length * 4);
-
-    for (var i = 0; i < length; i++) {
-      final srcOffset = i * 4;
-      final origAlpha = rgbaBytes[srcOffset + 3];
-      final maskAlpha = alphaMask[i];
-
-      // Padukan alpha asli dan alpha mask
-      final finalAlpha = (origAlpha * maskAlpha) ~/ 255;
-
-      out[srcOffset] = rgbaBytes[srcOffset]; // R
-      out[srcOffset + 1] = rgbaBytes[srcOffset + 1]; // G
-      out[srcOffset + 2] = rgbaBytes[srcOffset + 2]; // B
-      out[srcOffset + 3] = finalAlpha; // A
+    final pixelCount = width * height;
+    if (pixelCount <= 0) return Uint8List(0);
+    if (rgbaBytes.length < pixelCount * 4) {
+      throw ArgumentError('Data RGBA lebih pendek dari ukurannya.');
+    }
+    if (alphaMask.length < pixelCount) {
+      throw ArgumentError('Data mask lebih pendek dari ukurannya.');
     }
 
+    final out = Uint8List(pixelCount * 4);
+    for (var i = 0; i < pixelCount; i++) {
+      final offset = i * 4;
+      final originalAlpha = rgbaBytes[offset + 3];
+      final maskAlpha = alphaMask[i];
+      out[offset] = rgbaBytes[offset];
+      out[offset + 1] = rgbaBytes[offset + 1];
+      out[offset + 2] = rgbaBytes[offset + 2];
+      out[offset + 3] = (originalAlpha * maskAlpha) ~/ 255;
+    }
+    return out;
+  }
+
+  /// Tempelkan hasil ke warna latar solid. [backgroundArgb] 0xAARRGGBB.
+  static Uint8List blendRgbaOnBackground(
+    Uint8List rgbaBytes,
+    Uint8List alphaMask,
+    int width,
+    int height, {
+    required int backgroundArgb,
+  }) {
+    final pixelCount = width * height;
+    if (pixelCount <= 0) return Uint8List(0);
+    if (rgbaBytes.length < pixelCount * 4) {
+      throw ArgumentError('Data RGBA lebih pendek dari ukurannya.');
+    }
+    if (alphaMask.length < pixelCount) {
+      throw ArgumentError('Data mask lebih pendek dari ukurannya.');
+    }
+
+    final bgR = (backgroundArgb >> 16) & 0xFF;
+    final bgG = (backgroundArgb >> 8) & 0xFF;
+    final bgB = backgroundArgb & 0xFF;
+    final out = Uint8List(pixelCount * 4);
+
+    for (var i = 0; i < pixelCount; i++) {
+      final offset = i * 4;
+      final effectiveAlpha = (rgbaBytes[offset + 3] * alphaMask[i]) ~/ 255;
+      final inverse = 255 - effectiveAlpha;
+      out[offset] = (rgbaBytes[offset] * effectiveAlpha + bgR * inverse) ~/ 255;
+      out[offset + 1] =
+          (rgbaBytes[offset + 1] * effectiveAlpha + bgG * inverse) ~/ 255;
+      out[offset + 2] =
+          (rgbaBytes[offset + 2] * effectiveAlpha + bgB * inverse) ~/ 255;
+      out[offset + 3] = 255;
+    }
     return out;
   }
 }

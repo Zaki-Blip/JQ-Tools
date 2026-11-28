@@ -7,28 +7,31 @@ enum StrokeMode {
 }
 
 /// Representasi satu goresan kuas manual.
-/// Menyimpan riwayat goresan secara vektor agar sangat hemat memori (bukan bitmap).
+///
+/// Menyimpan riwayat goresan secara vektor agar sangat hemat memori (bukan
+/// bitmap). [radiusFraction] adalah radius kuas relatif terhadap lebar gambar
+/// (0.01 = 1% lebar), sehingga hasilnya sama di layar mana pun dan saat ekspor.
 class BrushStroke {
   BrushStroke({
     required this.mode,
-    required this.radius,
+    required this.radiusFraction,
     List<(double x, double y)>? points,
   }) : points = points ?? [];
 
   final StrokeMode mode;
-  final double radius;
+  final double radiusFraction;
   final List<(double x, double y)> points;
 
   void addPoint(double x, double y) {
     points.add((x, y));
   }
 
-  /// Terapkan satu goresan ke alpha mask
+  /// Terapkan satu goresan ke alpha mask.
   void applyToMask(Uint8List mask, int width, int height) {
-    if (points.isEmpty) return;
+    if (points.isEmpty || width <= 0 || height <= 0) return;
 
     final targetAlpha = mode == StrokeMode.erase ? 0 : 255;
-    final r = radius.round();
+    final r = max(1, (radiusFraction * width).round());
     final rSquared = r * r;
 
     for (var pIdx = 0; pIdx < points.length; pIdx++) {
@@ -36,7 +39,7 @@ class BrushStroke {
       final cx = (px * width).round();
       final cy = (py * height).round();
 
-      // Jika ada titik sebelumnya, interpolasikan garis agar goresan mulus
+      // Jika ada titik sebelumnya, interpolasikan garis agar goresan mulus.
       if (pIdx > 0) {
         final (prevX, prevY) = points[pIdx - 1];
         final prevCx = (prevX * width).round();
@@ -113,13 +116,14 @@ class BrushStroke {
   }
 }
 
-/// Helper untuk merender ulang mask dari base AI mask + daftar goresan
+/// Helper untuk merender ulang mask dari base AI mask + daftar goresan.
 Uint8List renderCompositeMask({
   required Uint8List baseMask,
   required List<BrushStroke> strokes,
   required int width,
   required int height,
 }) {
+  if (width <= 0 || height <= 0) return Uint8List(0);
   final mask = Uint8List.fromList(baseMask);
   for (final stroke in strokes) {
     stroke.applyToMask(mask, width, height);
